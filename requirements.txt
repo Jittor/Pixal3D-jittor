@@ -1,0 +1,20 @@
+numpy>=1.26
+scipy>=1.11
+pillow>=10.0
+imageio>=2.34
+imageio-ffmpeg>=0.5
+tqdm>=4.66
+easydict>=1.13
+opencv-python-headless>=4.10
+trimesh>=4.4
+safetensors>=0.4
+huggingface_hub>=0.26
+einops>=0.8
+plyfile>=1.1
+xatlas>=0.0.9
+fast-simplification>=0.1.7
+transformers==4.57.3
+# Install external compat-bridged dependencies with `--no-deps` so PyTorch is NOT pulled in:
+# pip install --no-deps timm==1.0.22 kornia==0.8.2 kornia_rs
+# pip install --no-deps https://github.com/LDYang694/Storages/releases/download/20260430/utils3d-0.0.2-py3-none-any.whl
+# pip install --no-deps git+https://github.com/microsoft/MoGe.git
