@@ -81,7 +81,7 @@ pip install --no-deps git+https://github.com/microsoft/MoGe.git
 
 ### 3. Optional (Recommended): Build Upstream 3D CUDA Extensions via `jittor.compat`
 
-With **Jittor 2.0** (including [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591), pending merge onto `master`), all 4 upstream TRELLIS.2 / Pixal3D CUDA extensions compile and run unmodified without PyTorch:
+With **Jittor 2.0 `master`** (`>= 6f741f022`, including merged [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591) and [Jittor/jittor#18592](https://github.com/Jittor/jittor/pull/18592)), all 4 upstream TRELLIS.2 / Pixal3D CUDA extensions compile and run unmodified without PyTorch (and `natten` 0.21 is automatically deployed by `jittor-torch-shim`):
 
 ```bash
 pip install ninja pybind11 triton zstandard igraph
@@ -102,7 +102,7 @@ If any of these extensions is not installed, Pixal3D-Jittor automatically falls 
 
 End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4090 24 GB, `--low_vram --resolution 1024 --texture_size 2048`, zero PyTorch and zero CuPy installed):
 
-### Mode A: Upstream 3D CUDA Extensions (`FlexGEMM + o_voxel + CuMesh + nvdiffrast` via `jittor.compat`, verified on [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591) `ebb0ddf7a`)
+### Mode A: Upstream 3D CUDA Extensions (`FlexGEMM + o_voxel + CuMesh + nvdiffrast` via `jittor.compat`, merged into `Jittor/jittor:master` via [#18591](https://github.com/Jittor/jittor/pull/18591) & [#18592](https://github.com/Jittor/jittor/pull/18592), `>= 6f741f022`)
 
 | Mode | Input | Pipeline | `to_glb` (GPU Remesh + UV + Bake) | Output GLB | Mesh (Verts / Faces) | PBR Texture |
 | --- | --- | --- | --- | --- | --- | --- |
