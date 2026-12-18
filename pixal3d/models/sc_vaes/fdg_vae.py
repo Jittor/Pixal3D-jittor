@@ -13,7 +13,7 @@ from .sparse_unet_vae import (
     SparseUnetVaeDecoder,
 )
 from ...representations import Mesh
-from ...utils.o_voxel_jittor import flexible_dual_grid_to_mesh
+from ...utils.o_voxel_backend import flexible_dual_grid_to_mesh
 
 
 class FlexiDualGridVaeEncoder(SparseUnetVaeEncoder):

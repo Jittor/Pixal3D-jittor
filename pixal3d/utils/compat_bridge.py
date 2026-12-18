@@ -202,24 +202,29 @@ def _install_torchvision_deform_conv2d():
 
 
 def _install_cupy_free_inverse(torch_mod):
-    """Fallback for `torch.inverse` / `torch.linalg.inv` when CuPy is not installed on CUDA."""
-    try:
-        import cupy  # noqa: F401
+    """Fallback for `torch.inverse` / `torch.linalg.inv` on older Jittor builds without CuPy.
+
+    Always calls Jittor's native `torch.inverse` (cuBLAS/cuSOLVER on Jittor 2.0 PR #18591+)
+    first, and only falls back to host `np.linalg.inv` if an older build raises a CuPy error.
+    """
+    if os.environ.get("PIXAL3D_DISABLE_COMPAT_WORKAROUNDS", "0") == "1":
         return
-    except ImportError:
-        pass
 
     orig_inverse = getattr(torch_mod, "inverse", None)
+    if orig_inverse is None:
+        return
 
     def _safe_inv(x):
-        if jt.flags.use_cuda:
+        try:
+            return orig_inverse(x)
+        except RuntimeError as exc:
+            if "CuPy" not in str(exc):
+                raise
             arr = to_jittor(x).float32().numpy()
             inv_arr = np.ascontiguousarray(np.linalg.inv(arr), dtype=np.float32)
             return torch_mod.as_tensor(inv_arr, device=x.device, dtype=x.dtype)
-        return orig_inverse(x)
 
-    if orig_inverse is not None:
-        torch_mod.inverse = _safe_inv
+    torch_mod.inverse = _safe_inv
     if hasattr(torch_mod, "linalg") and hasattr(torch_mod.linalg, "inv"):
         torch_mod.linalg.inv = _safe_inv
 

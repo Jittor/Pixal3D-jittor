@@ -19,13 +19,14 @@
 
 ## Highlights
 
-- **100% Native Jittor 2.0 Core**:
+- **100% Native Jittor 2.0 Repository Core**:
   - **Models**: `SparseStructureFlowModel`, `SparseStructureDecoder`, `SLatFlowModel` / `ElasticSLatFlowModel`, `SparseUnetVaeDecoder`, `FlexiDualGridVaeDecoder`, and native `safetensors` BF16/FP16/FP32 weight loader (loads official `TencentARC/Pixal3D` checkpoints directly with 0 weight conversion).
-  - **Native CUDA Sparse 3D Convolution** (`pixal3d/modules/sparse/conv/conv_jittor.py`): GPU open-addressing hash-table neighbor mapping + cuBLAS Tensor Core gather-GEMM-scatter matching FlexGEMM's exact weight layout `(Co, Kw, Kh, Kd, Ci)` — no `flex_gemm`, `spconv`, or `torchsparse` required.
-  - **Native CUDA NAF Upsampler** (`pixal3d/modules/naf.py`): Native Jittor port of `valeoai/NAF` with a warp-parallel cross-scale 2D neighborhood attention CUDA kernel (`na2d_cross_scale`) loading the official `naf_release.pth` weights — no `natten` build required.
-  - **Native FlashAttention-2 & SDPA** (`pixal3d/modules/attention/`, `pixal3d/modules/sparse/attention/`): Supports `flash_attn_jittor` (dense & varlen BF16/FP16) with seamless fallback to Jittor 2.0's built-in `jt.nn.scaled_dot_product_attention`.
-  - **Native CUDA O-Voxel Mesh Extraction & GLB Baking** (`pixal3d/utils/o_voxel_jittor.py`): Native Jittor CUDA `flexible_dual_grid_to_mesh`, sparse 3D trilinear `grid_sample_3d`, and CUDA UV triangle rasterizer paired with `xatlas`, `fast_simplification`, and `trimesh` for PBR `.glb` export — no `o_voxel._C`, `cumesh`, or `nvdiffrast` required.
-  - **Minimal `jittor.compat` Boundary**: Only external third-party pretrained model loaders (`transformers` for DINOv3 / BiRefNet and `moge` for MoGe-2 camera estimation) are bridged lazily via `pixal3d/utils/compat_bridge.py` using Jittor 2.0's `jittor-compat` shim (including a native Jittor CUDA/CPU `deform_conv2d` op for BiRefNet and CuPy-free `torch.inverse` fallback for MoGe-2 — no PyTorch installation required).
+  - **Pluggable External 3D CUDA Extensions (via `jittor.compat`) + Zero-Build Native Jittor Fallbacks**:
+    - **Sparse 3D Convolution**: Automatically uses upstream **`FlexGEMM`** (CUDA hashmap + Triton split-K Tensor Core GEMM via `conv_flex_gemm.py`) when installed on CUDA, with automatic fallback to our native Jittor CUDA `SparseConv3d` (`conv_jittor.py`, controllable via `SPARSE_CONV_BACKEND=flex_gemm|jittor`).
+    - **O-Voxel Mesh Extraction & PBR GLB Baking**: Automatically uses upstream **`o_voxel` + `CuMesh` + `nvdiffrast` + `FlexGEMM`** (GPU dual-contour remeshing, BVH, UV unwrap, and rasterization via `o_voxel_backend.py`) when installed on CUDA, with automatic fallback to our zero-build native Jittor CUDA implementation (`o_voxel_jittor.py`, controllable via `PIXAL3D_OVOXEL_BACKEND=o_voxel|jittor`).
+    - **NAF Upsampler** (`pixal3d/modules/naf.py`): Native Jittor port of `valeoai/NAF` with optional `natten` dispatch (`PIXAL3D_NAF_BACKEND=natten|jittor`) and fast warp-parallel native CUDA `na2d_cross_scale` (`0.58s` for 32→512, 1024ch).
+    - **Attention**: Supports `flash_attn_jittor` (dense & varlen BF16/FP16) with seamless fallback to Jittor 2.0's built-in `jt.nn.scaled_dot_product_attention` (`ATTN_BACKEND=sdpa`).
+  - **Isolated `jittor.compat` Boundary**: Only external third-party libraries (`transformers` for DINOv3 / BiRefNet, `moge` for MoGe-2, and optional 3D CUDA extensions `flex_gemm` / `o_voxel` / `cumesh` / `nvdiffrast`) cross the `jittor.compat` boundary via `pixal3d/utils/compat_bridge.py` (no PyTorch installation required).
 
 ---
 
@@ -78,11 +79,37 @@ pip install --no-deps git+https://github.com/microsoft/MoGe.git
 
 > **Note**: Make sure Jittor 2.0's `jittor.compat` torch shim is wired in your Python environment (included with Jittor 2.0 `compat/shim/resources`). You do **not** need to install PyTorch.
 
+### 3. Optional (Recommended): Build Upstream 3D CUDA Extensions via `jittor.compat`
+
+With **Jittor 2.0** (including [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591), pending merge onto `master`), all 4 upstream TRELLIS.2 / Pixal3D CUDA extensions compile and run unmodified without PyTorch:
+
+```bash
+pip install ninja pybind11 triton zstandard igraph
+
+# Build each extension unmodified against Jittor 2.0's libtorch ABI shim:
+JITTOR_TORCH_SHIM=1 pip install --no-build-isolation --no-deps git+https://github.com/NVlabs/nvdiffrast.git@v0.4.0
+JITTOR_TORCH_SHIM=1 pip install --no-build-isolation --no-deps git+https://github.com/JeffreyXiang/CuMesh.git
+JITTOR_TORCH_SHIM=1 pip install --no-build-isolation --no-deps git+https://github.com/JeffreyXiang/FlexGEMM.git
+# o-voxel (from microsoft/TRELLIS.2/o-voxel with third_party/eigen submodule):
+# JITTOR_TORCH_SHIM=1 pip install --no-build-isolation --no-deps /path/to/TRELLIS.2/o-voxel
+```
+
+If any of these extensions is not installed, Pixal3D-Jittor automatically falls back to its built-in native Jittor CUDA implementations (`conv_jittor.py`, `o_voxel_jittor.py`, `naf.py`). You can also override backends explicitly via `SPARSE_CONV_BACKEND=flex_gemm|jittor`, `PIXAL3D_OVOXEL_BACKEND=o_voxel|jittor`, `PIXAL3D_NAF_BACKEND=natten|jittor`, and `ATTN_BACKEND=flash_attn|sdpa`.
+
 ---
 
 ## Verified Results (Jittor 2.0 + RTX 4090 24 GB)
 
-End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4090 24 GB, `--low_vram --resolution 1024 --texture_size 2048`, zero PyTorch installed):
+End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4090 24 GB, `--low_vram --resolution 1024 --texture_size 2048`, zero PyTorch and zero CuPy installed):
+
+### Mode A: Upstream 3D CUDA Extensions (`FlexGEMM + o_voxel + CuMesh + nvdiffrast` via `jittor.compat`, verified on [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591) `ebb0ddf7a`)
+
+| Mode | Input | Pipeline | `to_glb` (GPU Remesh + UV + Bake) | Output GLB | Mesh (Verts / Faces) | PBR Texture |
+| --- | --- | --- | --- | --- | --- | --- |
+| Single-View (`inference.py`) | `assets/images/0_img.png` | `1024_cascade` | `82s` | `34 MB` | `679,849` / `973,156` | `2048×2048` RGBA + MR |
+| Multi-View (`inference_mv.py`) | `assets/mv_images/example` (4 views) | `1024_cascade` | `89s` (4-stage diff `78s`) | `32 MB` | `644,994` / `971,437` | `2048×2048` RGBA + MR |
+
+### Mode B: Zero-Build Native Jittor Fallbacks (`conv_jittor + o_voxel_jittor + naf`, verified on `Jittor/jittor:master` `7b664cffd`)
 
 | Mode | Input | Pipeline | Steady-State Diffusion (4 stages) | Output GLB | Mesh (Verts / Faces) | PBR Texture |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -91,9 +118,9 @@ End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4
 
 Component-level CUDA numerical verification:
 - `flash_attn_jittor` dense & varlen FA2 (BF16) vs Jittor SDPA: max diff `1.56e-2`
-- Native CUDA `SparseConv3d` (`conv_jittor.py`) vs brute-force 3D convolution: max diff `1.19e-7`
+- `FlexGEMM` Triton `SubMConv3d` (FP16) vs brute-force: max diff `1.22e-3`; native `conv_jittor.py` (FP32): max diff `1.19e-7`
 - Native CUDA `NAF` (`na2d_cross_scale`, 32→512, 1024 channels): `0.58s` steady-state
-- Native CUDA `o_voxel_jittor` (`flexible_dual_grid_to_mesh` + `grid_sample_3d` + UV rasterizer): `<1s` UV rast, `4–6s` 2048² PBR baking
+- `nvdiffrast` + `CuMesh` + `o_voxel.postprocess.to_glb`: zero-modification build and GPU verification passed
 - All 7 official `TencentARC/Pixal3D` checkpoints (3,451 tensors) load directly via native `safetensors_utils.py` with 0 missing / 0 unexpected keys.
 
 ---

@@ -7,11 +7,10 @@ from PIL import Image
 
 os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
 os.environ.setdefault("ATTN_BACKEND", "flash_attn")
-os.environ.setdefault("SPARSE_CONV_BACKEND", "jittor")
 
 import jittor as jt
 from pixal3d.pipelines import Pixal3DImageTo3DPipeline
-from pixal3d.utils import o_voxel_jittor
+from pixal3d.utils import o_voxel_backend as o_voxel
 from pixal3d.utils.compat_bridge import ensure_torch_compat, to_compat_tensor, to_jittor
 
 # ============================================================================
@@ -280,7 +279,7 @@ def run_inference(
     mesh = mesh_list[0]
 
     print("[Inference] Extracting GLB...")
-    glb = o_voxel_jittor.to_glb(
+    glb = o_voxel.to_glb(
         vertices=mesh.vertices,
         faces=mesh.faces,
         attr_volume=mesh.attrs,

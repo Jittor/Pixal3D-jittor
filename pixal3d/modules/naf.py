@@ -466,6 +466,33 @@ def na2d_cross_scale(
     return out_nh.permute(0, 1, 4, 2, 3).reshape(B, Cv, Hq, Wq)
 
 
+_NATTEN_MOD = None
+_NATTEN_CHECKED = False
+
+
+def _get_natten():
+    global _NATTEN_MOD, _NATTEN_CHECKED
+    if _NATTEN_CHECKED:
+        return _NATTEN_MOD
+    _NATTEN_CHECKED = True
+    pref = os.environ.get("PIXAL3D_NAF_BACKEND", "auto").strip().lower()
+    if pref == "jittor":
+        return None
+    import importlib.util
+    if importlib.util.find_spec("natten") is None:
+        return None
+    try:
+        from ..utils.compat_bridge import ensure_torch_compat
+        ensure_torch_compat()
+        import natten
+        if hasattr(natten, "na2d"):
+            _NATTEN_MOD = natten
+            print("[NAF] Using external CUDA backend: natten (via jittor.compat)")
+    except Exception:
+        _NATTEN_MOD = None
+    return _NATTEN_MOD
+
+
 class CrossAttention(nn.Module):
     def __init__(self, dim: int, num_heads: int, kernel_size: Tuple[int, int] = (9, 9)):
         super().__init__()
@@ -475,6 +502,21 @@ class CrossAttention(nn.Module):
         self.scale = (dim // num_heads) ** -0.5
 
     def execute(self, q: jt.Var, k: jt.Var, v: jt.Var, image=None) -> jt.Var:
+        natten_mod = _get_natten() if jt.flags.use_cuda else None
+        if natten_mod is not None:
+            from ..utils.compat_bridge import to_compat_tensor, to_jittor
+            B, Cq, Hq, Wq = [int(s) for s in q.shape]
+            _, Cv, Hk, Wk = [int(s) for s in v.shape]
+            if Hq % Hk == 0 and Wq % Wk == 0:
+                H = self.num_heads
+                dil = (Hq // Hk, Wq // Wk)
+                k_up = nn.interpolate(k, size=(Hq, Wq), mode="nearest")
+                v_up = nn.interpolate(v, size=(Hq, Wq), mode="nearest")
+                q_t = to_compat_tensor(q.reshape(B, H, Cq // H, Hq, Wq).permute(0, 3, 4, 1, 2).contiguous())
+                k_t = to_compat_tensor(k_up.reshape(B, H, Cq // H, Hq, Wq).permute(0, 3, 4, 1, 2).contiguous())
+                v_t = to_compat_tensor(v_up.reshape(B, H, Cv // H, Hq, Wq).permute(0, 3, 4, 1, 2).contiguous())
+                out_t = natten_mod.na2d(q_t, k_t, v_t, kernel_size=self.kernel_size, dilation=dil)
+                return to_jittor(out_t).permute(0, 3, 4, 1, 2).reshape(B, Cv, Hq, Wq)
         return na2d_cross_scale(
             q, k, v, num_heads=self.num_heads, kernel_size=int(self.kernel_size[0])
         )
