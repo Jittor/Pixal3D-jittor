@@ -81,7 +81,7 @@ pip install --no-deps git+https://github.com/microsoft/MoGe.git
 
 ### 3. Optional (Recommended): Build Upstream 3D CUDA Extensions via `jittor.compat`
 
-With **Jittor 2.0 `master`** (`>= 6f741f022`, including merged [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591) and [Jittor/jittor#18592](https://github.com/Jittor/jittor/pull/18592)), all 4 upstream TRELLIS.2 / Pixal3D CUDA extensions compile and run unmodified without PyTorch (and `natten` 0.21 is automatically deployed by `jittor-torch-shim`):
+With **Jittor 2.0 `master`** (`>= 6f741f022`, including merged [Jittor/jittor#18591](https://github.com/Jittor/jittor/pull/18591) and [Jittor/jittor#18592](https://github.com/Jittor/jittor/pull/18592)), all 4 upstream TRELLIS.2 / Pixal3D CUDA extensions compile and run unmodified without PyTorch (and `natten` 0.21 is automatically deployed by `jittor-torch-shim`). For full steady-state parity with PyTorch (including `-DNDEBUG` propagation for `CuMesh`/`xatlas`, dynamic-row cuBLASLt reuse, and NVRTC contiguous fusion), see pending [Jittor/jittor#18594](https://github.com/Jittor/jittor/pull/18594) (open, not yet merged into `master`):
 
 ```bash
 pip install ninja pybind11 triton zstandard igraph
@@ -98,16 +98,43 @@ If any of these extensions is not installed, Pixal3D-Jittor automatically falls 
 
 ---
 
-## Verified Results (Jittor 2.0 + RTX 4090 24 GB)
+## Verified Results (1:1 RTX 4090 vs Real PyTorch 2.7.0+cu128)
 
-End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4090 24 GB, `--low_vram --resolution 1024 --texture_size 2048`, zero PyTorch and zero CuPy installed):
+All benchmarks below were measured on the **same RTX 4090 24 GB GPU** (`CUDA 12.8`, `sm_89`, `assets/images/0_img.png`, `1024_cascade`, `--low_vram`, `2048×2048` PBR GLB, upstream default **`ATTN_BACKEND=flash_attn`** via `flash_attn_jittor` on Jittor vs official `flash_attn 2.7.4` on PyTorch; zero PyTorch and zero CuPy installed in Jittor runs).
 
-### Mode A: Upstream 3D CUDA Extensions (`FlexGEMM + o_voxel + CuMesh + nvdiffrast` via `jittor.compat`, merged into `Jittor/jittor:master` via [#18591](https://github.com/Jittor/jittor/pull/18591) & [#18592](https://github.com/Jittor/jittor/pull/18592), `>= 6f741f022`)
+### 1:1 Numerical Parity vs Real PyTorch 2.7 (Frozen Identical Inputs)
 
-| Mode | Input | Pipeline | `to_glb` (GPU Remesh + UV + Bake) | Output GLB | Mesh (Verts / Faces) | PBR Texture |
-| --- | --- | --- | --- | --- | --- | --- |
-| Single-View (`inference.py`) | `assets/images/0_img.png` | `1024_cascade` | `82s` | `34 MB` | `679,849` / `973,156` | `2048×2048` RGBA + MR |
-| Multi-View (`inference_mv.py`) | `assets/mv_images/example` (4 views) | `1024_cascade` | `89s` (4-stage diff `78s`) | `32 MB` | `644,994` / `971,437` | `2048×2048` RGBA + MR |
+| Module / Stage | Output Shape | Native `Pixal3D-jittor` vs PyTorch (`rel_L2` / `cos_sim`) | Unmodified Upstream (`JITTOR_TORCH_SHIM=1`) vs PyTorch (`rel_L2` / `cos_sim`) |
+| --- | --- | --- | --- |
+| **BiRefNet (`img_prep`)** | `[1038, 1038, 3]` | `0.0` / **`1.000000`** (bit-exact) | `0.0` / **`1.000000`** (bit-exact) |
+| **DINOv3 Global** | `[1, 5, 1024]` | `7.68e-7` / **`1.000000`** | `8.01e-7` / **`1.000000`** |
+| **DINOv3 + NAF (512×512)** | `[1, 32768, 2048]` | `1.50e-5` / **`1.000000`** | `1.50e-5` / **`1.000000`** |
+| **SS Flow (1-step BF16 DiT)** | `[1, 8, 16, 16, 16]` | `1.61e-2` / **`0.999870`** | `1.59e-2` / **`0.999874`** |
+| **SS Decoder (64³ 3D CNN)** | `[1, 1, 64, 64, 64]` | `1.29e-4` / **`1.000000`** | `1.30e-4` / **`1.000000`** |
+| **Shape SLat Flow (512 tok BF16)** | `[512, 32]` | `1.35e-2` / **`0.999909`** | `1.48e-2` / **`0.999891`** |
+
+### 1:1 Steady-State Speed Comparison (Mode A: Upstream 3D CUDA Extensions)
+
+| Metric | Real PyTorch 2.7 (`flash_attn` + `natten 0.21`) | Jittor `master` (`6f741f022`) `Pixal3D-jittor` Native | Jittor + PR [#18594](https://github.com/Jittor/jittor/pull/18594)\* `Pixal3D-jittor` Native | Jittor + PR [#18594](https://github.com/Jittor/jittor/pull/18594)\* Unmodified Upstream (`compat`) |
+| --- | ---: | ---: | ---: | ---: |
+| **Pipeline Load** | `59.92 s` | `55.41 s` | **`50.98 s`** (`1.18×`) | `67.79–68.25 s` |
+| **BiRefNet Rembg** | `0.58 s` | `0.65 s` | `0.66 s` | `0.64 s` |
+| **DINOv3 + NAF 512** | `113.8 ms` | `3435.7 ms` | `3402.9 ms`† | **`106.5 ms`** (`1.07×`) |
+| **SS Flow (1-step)** | `111.8 ms` | `143.0 ms` | `1435.2 ms`† | **`102.5 ms`** (`1.09×`) |
+| **SS Decoder (64³)** | `9.6 ms` | `57.2 ms` | `59.2 ms` | `47.0 ms` (**`9.6 ms`** steady replay) |
+| **SLat Flow (512 tok, 1-step)** | `52.8 ms` | `2463.5 ms` | **`49.1 ms`** (`1.08×`) | `88.8 ms` |
+| **E2E Run 2 `pipeline.run` (4-stage diff + decode)** | `34.35 s` | `166.45 s` | **`58.75 s`** (`2.83×` vs `master`) | **`33.37–33.43 s`** (`1.03×` vs PT) |
+| **Same-Mesh `to_glb` (3.92M verts, 2048 PBR, Run 2)** | `33.90 s` | — | **`33.93 s`** (`1.00×` vs PT) | **`32.42 s`** (`1.05×` vs PT) |
+
+> \* [Jittor/jittor#18594](https://github.com/Jittor/jittor/pull/18594) (`f07f32a76`) is currently **open (unmerged)** and tested locally with `CuMesh` rebuilt using its `-DNDEBUG` fix.
+> † Single-warmup microbenchmark numbers in native mode include first-call JIT compilation; in E2E Run 2, native Stage 1 (`SS`, 12 steps) runs in **`2 s`** (matching PyTorch), Stage 2 (`Shape SLat`) in `3 s`, Stage 3 (`HR 1024`) in `15 s`, and Stage 4 (`Texture SLat`) in **`6 s`** (faster than PyTorch's `7 s`).
+
+### Mode A Multi-View Verification (`Jittor/jittor:master >= 6f741f022`)
+
+| Mode | Input | Pipeline | Output GLB | Mesh (Verts / Faces) | PBR Texture |
+| --- | --- | --- | --- | --- | --- |
+| Single-View (`inference.py`) | `assets/images/0_img.png` | `1024_cascade` | `34 MB` | `679,849` / `973,156` | `2048×2048` RGBA + MR |
+| Multi-View (`inference_mv.py`) | `assets/mv_images/example` (4 views) | `1024_cascade` | `32 MB` | `644,994` / `971,437` | `2048×2048` RGBA + MR |
 
 ### Mode B: Zero-Build Native Jittor Fallbacks (`conv_jittor + o_voxel_jittor + naf`, verified on `Jittor/jittor:master` `7b664cffd`)
 
@@ -116,11 +143,9 @@ End-to-end inference was verified on **Jittor 2.0.0** (CUDA 12.8, `sm_89`, RTX 4
 | Single-View (`inference.py`) | `assets/images/0_img.png` | `1024_cascade` | SS + Shape 512 + HR 1024 + Tex 1024 | `18 MB` | `417,354` / `294,404` | `2048×2048` RGBA + MR |
 | Multi-View (`inference_mv.py`) | `assets/mv_images/example` (4 views) | `1024_cascade` | `76s` (`3s` + `19s` + `41s` + `13s`) | `11 MB` | `225,485` / `199,998` | `2048×2048` RGBA + MR |
 
-Component-level CUDA numerical verification:
-- `flash_attn_jittor` dense & varlen FA2 (BF16) vs Jittor SDPA: max diff `1.56e-2`
+Additional component checks:
 - `FlexGEMM` Triton `SubMConv3d` (FP16) vs brute-force: max diff `1.22e-3`; native `conv_jittor.py` (FP32): max diff `1.19e-7`
 - Native CUDA `NAF` (`na2d_cross_scale`, 32→512, 1024 channels): `0.58s` steady-state
-- `nvdiffrast` + `CuMesh` + `o_voxel.postprocess.to_glb`: zero-modification build and GPU verification passed
 - All 7 official `TencentARC/Pixal3D` checkpoints (3,451 tensors) load directly via native `safetensors_utils.py` with 0 missing / 0 unexpected keys.
 
 ---
